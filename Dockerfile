@@ -3,6 +3,7 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     VOLUMES_DIR=/app/volumes \
+    DECOMMISSION_STATE_FILE=/app/state/decommissioned.json \
     HOME=/tmp
 
 WORKDIR /app
@@ -17,7 +18,9 @@ COPY app /app/app
 COPY volumes /app/volumes
 COPY scripts/build_sample_volumes.py /app/scripts/build_sample_volumes.py
 
-RUN chown -R archive:archive /app
+# Decommission state lives outside the read-only tapes mount so it survives
+# container restarts (compose mounts a named volume at /app/state).
+RUN mkdir -p /app/state && chown -R archive:archive /app
 USER archive
 
 EXPOSE 8000

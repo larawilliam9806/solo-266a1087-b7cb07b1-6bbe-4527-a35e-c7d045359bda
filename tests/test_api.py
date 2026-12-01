@@ -4,16 +4,28 @@ from __future__ import annotations
 
 import hashlib
 
-ALL_IDS = [
+TAPE_A_IDS = [
     "tape-a:atlas/design.md",
     "tape-a:atlas/drawing.dxf",
     "tape-a:shared/glossary.txt",
+]
+TAPE_B_IDS = [
     "tape-b:atlas/model.step",
     "tape-b:shared/logo.png",
     "tape-b:legacy/runbook.pdf",
+]
+TAPE_C_IDS = [
     "tape-c:atlas/report.pdf",
     "tape-c:shared/photo.jpg",
+    "tape-c:shared/glossary.txt",
 ]
+TAPE_D_IDS = [
+    "tape-d:atlas/design.md",
+    "tape-d:atlas/drawing.dxf",
+]
+ALL_IDS = TAPE_A_IDS + TAPE_B_IDS + TAPE_C_IDS + TAPE_D_IDS
+# A plan may cover at most 8 files; this subset spans tapes a/b/c.
+PLAN_IDS = TAPE_A_IDS + TAPE_B_IDS + TAPE_C_IDS[:2]
 
 
 def plan(client, order, staging_limit=262_144, max_mounts=4):
@@ -37,25 +49,25 @@ def test_index_renders_catalog(client):
 
 def test_volumes_api(client):
     payload = client.get("/api/volumes").get_json()
-    assert len(payload["volumes"]) == 3
-    assert sum(len(v["files"]) for v in payload["volumes"]) == 8
+    assert len(payload["volumes"]) == 4
+    assert sum(len(v["files"]) for v in payload["volumes"]) == 11
     first = payload["volumes"][0]
     assert first["files"][0]["offset"] >= 0
     assert len(first["files"][0]["sha256"]) == 64
 
 
 def test_plan_happy_path(client):
-    response = plan(client, ALL_IDS)
+    response = plan(client, PLAN_IDS)
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["feasible"] is True
     assert payload["min_mounts"] == 3
     assert payload["peak_staging"] <= 262_144
-    assert [f["id"] for f in payload["plan"]["files"]] == ALL_IDS
+    assert [f["id"] for f in payload["plan"]["files"]] == PLAN_IDS
 
 
 def test_plan_mount_limit_infeasible(client):
-    response = plan(client, ALL_IDS, max_mounts=1)
+    response = plan(client, PLAN_IDS, max_mounts=1)
     assert response.status_code == 200
     payload = response.get_json()
     assert payload["feasible"] is False
@@ -64,7 +76,7 @@ def test_plan_mount_limit_infeasible(client):
 
 
 def test_plan_staging_limit_infeasible_but_with_hint(client):
-    response = plan(client, ALL_IDS, staging_limit=10_000)
+    response = plan(client, PLAN_IDS, staging_limit=10_000)
     payload = response.get_json()
     assert payload["feasible"] is False
     assert payload["reason"] == "staging_too_small"
@@ -74,20 +86,21 @@ def test_plan_staging_limit_infeasible_but_with_hint(client):
 
 def test_plan_validation_errors(client):
     assert plan(client, []).status_code == 400
-    assert plan(client, ALL_IDS + ALL_IDS).status_code == 400
+    assert plan(client, PLAN_IDS + PLAN_IDS).status_code == 400
     assert plan(client, ["nope"]).status_code == 400
-    assert plan(client, ALL_IDS, staging_limit=0).status_code == 400
-    assert plan(client, ALL_IDS, max_mounts="x").status_code == 400
-    bad = client.post("/api/plan", json={"order": ALL_IDS, "staging_limit": 1 << 40})
+    assert plan(client, PLAN_IDS, staging_limit=0).status_code == 400
+    assert plan(client, PLAN_IDS, max_mounts="x").status_code == 400
+    assert plan(client, ALL_IDS).status_code == 400  # 11 files > max selection
+    bad = client.post("/api/plan", json={"order": PLAN_IDS, "staging_limit": 1 << 40})
     assert bad.status_code == 400
 
 
 def test_run_and_download(client, catalog):
-    plan_response = plan(client, ALL_IDS).get_json()
+    plan_response = plan(client, PLAN_IDS).get_json()
     response = client.post(
         "/api/run",
         json={
-            "order": ALL_IDS,
+            "order": PLAN_IDS,
             "plan": plan_response["plan"],
             "staging_limit": 262_144,
             "max_mounts": 4,
@@ -106,7 +119,7 @@ def test_run_and_download(client, catalog):
         "atlas/report.pdf",
         "shared/photo.jpg",
     ]
-    for index, file_id in enumerate(ALL_IDS):
+    for index, file_id in enumerate(PLAN_IDS):
         download = client.get(f"/download/{record['run_id']}/{index}")
         assert download.status_code == 200
         assert len(download.data) == catalog.files_by_id[file_id].size
@@ -145,7 +158,7 @@ def test_run_with_fault_only_delivered_downloadable(client):
 
 
 def test_run_rejects_infeasible_limits(client):
-    order = ALL_IDS
+    order = PLAN_IDS
     plan_response = plan(client, order).get_json()
     response = client.post(
         "/api/run",

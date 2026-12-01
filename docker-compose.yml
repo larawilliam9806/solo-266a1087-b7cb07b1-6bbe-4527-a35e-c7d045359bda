@@ -9,12 +9,19 @@ services:
       - "${PORT:-8000}:8000"
     environment:
       VOLUMES_DIR: /app/volumes
+      DECOMMISSION_STATE_FILE: /app/state/decommissioned.json
     volumes:
       # Optional: mount a different set of generated TAR tapes read-only.
       - ./volumes:/app/volumes:ro
+      # Decommission decisions persist here across restarts; remove the
+      # volume (docker compose down -v) to reset the library.
+      - tape-state:/app/state
     read_only: true
     tmpfs:
       - /tmp
     security_opt:
       - no-new-privileges:true
     restart: unless-stopped
+
+volumes:
+  tape-state:

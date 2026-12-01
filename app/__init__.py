@@ -19,6 +19,11 @@ from flask import (
 )
 
 from .catalog import CatalogError, CatalogFile, CatalogStore
+from .decommission import (
+    DecommissionManager,
+    DecommissionRequestError,
+    VolumeUnavailableError,
+)
 from .executor import ExecutionError, RunRecord, check_download_allowed, execute_plan
 from .solver import PlanError, PlanItem, solve
 
@@ -48,7 +53,12 @@ class RunStore:
             return self._runs.get(run_id)
 
 
-def create_app(*, volumes_dir: str | Path | None = None, testing: bool = False) -> Flask:
+def create_app(
+    *,
+    volumes_dir: str | Path | None = None,
+    state_file: str | Path | None = None,
+    testing: bool = False,
+) -> Flask:
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = 1024 * 1024
     app.config["TESTING"] = testing
@@ -57,8 +67,16 @@ def create_app(*, volumes_dir: str | Path | None = None, testing: bool = False) 
     if not root.is_absolute():
         root = (Path(app.root_path).parent / root).resolve()
     app.config["VOLUMES_DIR"] = str(root)
-    app.extensions["catalog_store"] = CatalogStore(root)
+    state_path = Path(
+        state_file
+        or os.environ.get("DECOMMISSION_STATE_FILE")
+        or root / "decommissioned.json"
+    )
+    app.config["DECOMMISSION_STATE_FILE"] = str(state_path)
+    store = CatalogStore(root, state_file=state_path)
+    app.extensions["catalog_store"] = store
     app.extensions["run_store"] = RunStore()
+    app.extensions["decommission_manager"] = DecommissionManager(store, state_path)
 
     @app.get("/")
     def index():
@@ -79,6 +97,7 @@ def create_app(*, volumes_dir: str | Path | None = None, testing: bool = False) 
             volume_count=len(public_volumes),
             file_count=len(all_files),
             total_bytes=sum(item.size for item in all_files),
+            decommissioned_ids=sorted(catalog.decommissioned_ids),
         )
 
     @app.get("/api/volumes")
@@ -293,6 +312,14 @@ def create_app(*, volumes_dir: str | Path | None = None, testing: bool = False) 
                     )
 
         run_id = f"run-{int(time.time() * 1000):x}-{secrets.token_hex(3)}"
+        manager = app.extensions["decommission_manager"]
+        try:
+            # Register the started run: while it is registered, any
+            # decommission needing one of these volumes is refused; if a
+            # volume was just decommissioned, the run is rejected here.
+            manager.begin_run(run_id, {item.volume_id for item in selected})
+        except VolumeUnavailableError as exc:
+            return jsonify({"error": str(exc), "reason": "volume_decommissioned"}), 409
         try:
             record = execute_plan(
                 catalog=catalog,
@@ -306,6 +333,8 @@ def create_app(*, volumes_dir: str | Path | None = None, testing: bool = False) 
             )
         except (ExecutionError, PlanError) as exc:
             return jsonify({"error": str(exc)}), 500
+        finally:
+            manager.end_run(run_id)
 
         app.extensions["run_store"].put(record)
         return jsonify(record.to_public())
@@ -316,6 +345,36 @@ def create_app(*, volumes_dir: str | Path | None = None, testing: bool = False) 
         if record is None:
             return jsonify({"error": "找不到该次执行记录，可能已过期。"}), 404
         return jsonify(record.to_public())
+
+    @app.post("/api/decommission")
+    def api_decommission_request():
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict):
+            return jsonify({"error": "请求体必须是 JSON 对象。"}), 400
+        volume_id = str(payload.get("volume_id", "")).strip()
+        if not volume_id:
+            return jsonify({"error": "缺少卷标识 volume_id。"}), 400
+        manager = app.extensions["decommission_manager"]
+        try:
+            job = manager.request(volume_id)
+        except DecommissionRequestError as exc:
+            return jsonify({"error": exc.message, "reason": exc.reason}), exc.status
+        except CatalogError as exc:
+            return jsonify({"error": str(exc)}), 503
+        # 202: verification runs in the background; poll the job URL.
+        return jsonify(job.to_public()), 202
+
+    @app.get("/api/decommission/<job_id>")
+    def api_decommission_status(job_id: str):
+        job = app.extensions["decommission_manager"].get(job_id)
+        if job is None:
+            return jsonify({"error": "找不到该退役任务，可能已过期。"}), 404
+        return jsonify(job.to_public())
+
+    @app.get("/api/decommission")
+    def api_decommission_list():
+        manager = app.extensions["decommission_manager"]
+        return jsonify({"jobs": [job.to_public() for job in manager.recent()]})
 
     @app.get("/download/<run_id>/<int:index>")
     def download(run_id: str, index: int):

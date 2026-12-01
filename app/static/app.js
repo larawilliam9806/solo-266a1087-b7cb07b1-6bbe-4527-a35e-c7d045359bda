@@ -460,5 +460,149 @@
     }
   }
 
+  // ------------------------------------------------------------------
+  // Decommissioning
+  // ------------------------------------------------------------------
+  const decommissionJobsEl = $("decommission-jobs");
+  const decommissionEmptyEl = $("decommission-empty");
+  const jobCards = new Map();
+
+  function ensureJobCard(job) {
+    let card = jobCards.get(job.job_id);
+    if (card) return card;
+    card = document.createElement("article");
+    card.className = "retire-job";
+    decommissionJobsEl.appendChild(card);
+    jobCards.set(job.job_id, card);
+    decommissionEmptyEl.classList.add("hidden");
+    return card;
+  }
+
+  const RETIRE_STATUS = {
+    verifying: { label: "核验中…", cls: "warn" },
+    succeeded: { label: "已退役", cls: "good" },
+    failed: { label: "已拒绝", cls: "bad" },
+  };
+
+  const COPY_RESULT = {
+    verified: "✓",
+    digest_mismatch: "✗ 摘要不符",
+    read_error: "✗ 读取失败",
+  };
+
+  function renderJob(job) {
+    const card = ensureJobCard(job);
+    const status = RETIRE_STATUS[job.status] || { label: job.status, cls: "" };
+    const progress = job.progress || { done: 0, total: 0 };
+    let html =
+      '<div class="retire-head"><span class="retire-title">' +
+      escapeHtml(job.volume_label) + ' <span class="kv">' + escapeHtml(job.volume_id) + "</span></span>" +
+      '<span class="stat-badge ' + status.cls + '">' + status.label + "</span></div>";
+
+    if (job.status === "verifying") {
+      html += '<div class="retire-progress">后台核验副本中 ' + progress.done + " / " + progress.total +
+        "（目录与方案生成不受影响）</div>";
+    }
+    if (job.message) {
+      html += '<div class="retire-message ' + (job.status === "failed" ? "bad" : "good") + '">' +
+        escapeHtml(job.message) + "</div>";
+    }
+    if (job.status === "succeeded") {
+      html += '<div class="retire-progress">释放库位约 ' + fmtBytes(job.freed_bytes || 0) +
+        "；页面即将刷新以更新目录…</div>";
+    }
+    if (job.files && job.files.length) {
+      html += '<ul class="retire-files">';
+      job.files.forEach((file) => {
+        const icon = file.status === "verified" ? "✓" : file.status === "missing" ? "✗" : "…";
+        const cls = file.status === "verified" ? "ok" : file.status === "missing" ? "bad" : "";
+        html += '<li class="' + cls + '"><span class="retire-file-head">' + icon + " " +
+          '<span class="mono">' + escapeHtml(file.name) + "</span> " +
+          '<span class="kv">' + fmtBytes(file.size) + "</span></span>";
+        if (file.copies && file.copies.length) {
+          html += '<ul class="retire-copies">';
+          file.copies.forEach((copy) => {
+            html += "<li>" + (COPY_RESULT[copy.result] || copy.result) + " " +
+              '<span class="mono">' + escapeHtml(copy.volume_id) + "</span> " +
+              '<span class="kv">' + escapeHtml(copy.detail || "") + "</span></li>";
+          });
+          html += "</ul>";
+        } else if (file.status === "missing") {
+          html += '<div class="kv">其他在用卷上没有同路径、同 SHA-256 的候选副本。</div>';
+        }
+        html += "</li>";
+      });
+      html += "</ul>";
+    }
+    card.innerHTML = html;
+  }
+
+  function pollJob(jobId) {
+    const timer = setInterval(async () => {
+      let job = null;
+      try {
+        const response = await fetch("/api/decommission/" + encodeURIComponent(jobId));
+        if (!response.ok) {
+          clearInterval(timer);
+          return;
+        }
+        job = await response.json();
+      } catch (err) {
+        clearInterval(timer);
+        return;
+      }
+      renderJob(job);
+      if (job.status !== "verifying") {
+        clearInterval(timer);
+        if (job.status === "succeeded") {
+          setTimeout(() => window.location.reload(), 3000);
+        }
+      }
+    }, 500);
+  }
+
+  document.querySelectorAll(".retire-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const volumeId = btn.dataset.volumeId;
+      const label = btn.dataset.volumeLabel || volumeId;
+      const ok = window.confirm(
+        "确定申请退役 " + label + "（" + volumeId + "）？\n\n" +
+        "系统将核验卷内每个文件是否在其他在用卷上有同路径、同 SHA-256 的合格副本（实际读取副本验证）。"
+      );
+      if (!ok) return;
+      btn.disabled = true;
+      try {
+        const { ok: accepted, data } = await postJSON("/api/decommission", { volume_id: volumeId });
+        if (!accepted) {
+          renderJob({
+            job_id: "local-" + volumeId + "-" + Date.now(),
+            volume_id: volumeId,
+            volume_label: label,
+            status: "failed",
+            reason: data && data.reason,
+            message: (data && data.error) || "申请被拒绝。",
+            files: [],
+            progress: { done: 0, total: 0 },
+          });
+          return;
+        }
+        renderJob(data);
+        pollJob(data.job_id);
+      } catch (err) {
+        renderJob({
+          job_id: "local-" + volumeId + "-" + Date.now(),
+          volume_id: volumeId,
+          volume_label: label,
+          status: "failed",
+          message: "退役请求失败：" + err.message,
+          files: [],
+          progress: { done: 0, total: 0 },
+        });
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  });
+
   renderQueue();
 })();

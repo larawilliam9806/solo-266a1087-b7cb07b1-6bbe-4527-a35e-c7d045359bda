@@ -4,6 +4,11 @@ The catalog is built from ``volumes/manifest.json`` but every TAR is re-opened
 and verified at load time: member offsets, sizes and the whole-volume SHA-256
 must match the manifest.  The solver and the executor therefore work from a
 trusted view of the tapes.
+
+Volumes listed in the decommission state file (``decommissioned.json`` next to
+the manifest, unless configured otherwise) are excluded from the catalog: they
+are no longer mounted, planned or even required to exist on disk, so the
+corresponding TAR may be removed while the service is offline.
 """
 
 from __future__ import annotations
@@ -16,10 +21,25 @@ from pathlib import Path
 from typing import Any
 
 MANIFEST_NAME = "manifest.json"
+DEFAULT_STATE_NAME = "decommissioned.json"
 
 
 class CatalogError(RuntimeError):
     """The sample tape catalog is missing or does not match its manifest."""
+
+
+def read_decommissioned_ids(state_file: str | Path) -> set[str]:
+    """Return the volume ids marked as decommissioned in the state file."""
+    state_file = Path(state_file)
+    try:
+        raw = json.loads(state_file.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return set()
+    except json.JSONDecodeError as exc:
+        raise CatalogError(f"退役状态文件 {state_file} 不是合法 JSON：{exc}") from exc
+    if not isinstance(raw, dict) or not isinstance(raw.get("decommissioned"), list):
+        raise CatalogError(f"退役状态文件 {state_file} 结构无效。")
+    return {str(item) for item in raw["decommissioned"]}
 
 
 @dataclass(frozen=True)
@@ -74,13 +94,16 @@ class Catalog:
     volumes: tuple[CatalogVolume, ...]
     files_by_id: dict[str, CatalogFile]
     volumes_by_id: dict[str, CatalogVolume]
+    decommissioned_ids: frozenset[str] = frozenset()
 
     def ordered_file_ids(self) -> list[str]:
         return [item.file_id for volume in self.volumes for item in volume.files]
 
     @classmethod
-    def load(cls, root: str | Path) -> "Catalog":
+    def load(cls, root: str | Path, state_file: str | Path | None = None) -> "Catalog":
         root = Path(root)
+        state_path = Path(state_file) if state_file else root / DEFAULT_STATE_NAME
+        decommissioned = read_decommissioned_ids(state_path)
         manifest_path = root / MANIFEST_NAME
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -105,6 +128,10 @@ class Catalog:
             volume_id = str(raw_volume.get("volume_id", "")).strip()
             if not volume_id or volume_id in volumes_by_id:
                 raise CatalogError(f"清单中存在空或重复的卷标识：{volume_id!r}")
+            if volume_id in decommissioned:
+                # Decommissioned volumes are out of the catalog entirely:
+                # their TAR is not opened, hashed or required to exist.
+                continue
             tar_path = (root / str(raw_volume.get("tar_file", ""))).resolve()
             if not _is_within(root.resolve(), tar_path):
                 raise CatalogError(f"卷 {volume_id} 的 TAR 路径越界。")
@@ -173,13 +200,14 @@ class Catalog:
             volumes.append(volume)
             volumes_by_id[volume_id] = volume
 
-        if not volumes:
+        if not manifest["volumes"]:
             raise CatalogError("样例卷清单为空。")
         return cls(
             root=root,
             volumes=tuple(volumes),
             files_by_id=files_by_id,
             volumes_by_id=volumes_by_id,
+            decommissioned_ids=frozenset(decommissioned),
         )
 
 
@@ -202,8 +230,9 @@ def _sha256_file(path: Path) -> str:
 class CatalogStore:
     """Small thread-safe cache so each request does not re-hash the tapes."""
 
-    def __init__(self, root: str | Path):
+    def __init__(self, root: str | Path, state_file: str | Path | None = None):
         self.root = Path(root)
+        self.state_file = Path(state_file) if state_file else self.root / DEFAULT_STATE_NAME
         self._lock = threading.Lock()
         self._cached: Catalog | None = None
         self._fingerprint: tuple[tuple[str, int, int], ...] | None = None
@@ -217,6 +246,12 @@ class CatalogStore:
         except FileNotFoundError:
             return ()
         entries.append((str(manifest), stat.st_mtime_ns, stat.st_size))
+        try:
+            stat = self.state_file.stat()
+        except FileNotFoundError:
+            entries.append((str(self.state_file), -1, -1))
+        else:
+            entries.append((str(self.state_file), stat.st_mtime_ns, stat.st_size))
         try:
             manifest_data = json.loads(manifest.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
@@ -247,7 +282,7 @@ class CatalogStore:
                 and fingerprint == self._fingerprint
             ):
                 return self._cached
-            catalog = Catalog.load(self.root)
+            catalog = Catalog.load(self.root, self.state_file)
             self._cached = catalog
             self._fingerprint = fingerprint
             return catalog

@@ -8,6 +8,7 @@ import shutil
 import pytest
 
 from app.catalog import Catalog, CatalogError, CatalogStore
+from app.decommission import write_decommissioned_ids
 
 
 def _rewrite_manifest(volumes_dir, mutate):
@@ -78,3 +79,34 @@ def test_store_caches_and_reloads_on_change(isolated_volumes):
     second = store.get()
     assert second is not first
     assert second.volumes[0].label == "renamed"
+
+
+def test_decommissioned_volume_skipped_and_tar_not_required(isolated_volumes):
+    write_decommissioned_ids(isolated_volumes / "decommissioned.json", {"tape-a"})
+    (isolated_volumes / "tape-a.tar").unlink()
+    catalog = Catalog.load(isolated_volumes)
+    assert [v.volume_id for v in catalog.volumes] == ["tape-b", "tape-c", "tape-d"]
+    assert catalog.decommissioned_ids == frozenset({"tape-a"})
+    assert "tape-a:atlas/design.md" not in catalog.files_by_id
+
+
+def test_missing_tar_for_in_use_volume_still_fails(isolated_volumes):
+    (isolated_volumes / "tape-a.tar").unlink()
+    with pytest.raises(CatalogError, match="不存在"):
+        Catalog.load(isolated_volumes)
+
+
+def test_decommission_state_bad_json_rejected(isolated_volumes):
+    (isolated_volumes / "decommissioned.json").write_text("{not json", encoding="utf-8")
+    with pytest.raises(CatalogError, match="退役状态文件"):
+        Catalog.load(isolated_volumes)
+
+
+def test_store_reloads_when_state_file_appears(isolated_volumes):
+    store = CatalogStore(isolated_volumes)
+    first = store.get()
+    assert len(first.volumes) == 4
+    write_decommissioned_ids(isolated_volumes / "decommissioned.json", {"tape-b"})
+    second = store.get()
+    assert second is not first
+    assert [v.volume_id for v in second.volumes] == ["tape-a", "tape-c", "tape-d"]

@@ -5,7 +5,7 @@
     {
       "volume_id": "tape-a",
       "label": "A 卷 · ATLAS 设计备份",
-      "description": "项目设计与图档的周六全量备份。",
+      "description": "项目设计与图档的周六全量备份；三个文件在 C/D 卷都有合格副本，可申请退役。",
       "tar_file": "tape-a.tar",
       "tar_sha256": "ae678ea7803b507d9b571eab01cda2b90a6c74fdc5d4b9865e71c3f10e8df898",
       "tar_size": 194560,
@@ -36,7 +36,7 @@
     {
       "volume_id": "tape-b",
       "label": "B 卷 · ATLAS 模型备份",
-      "description": "三维模型与共享素材的周日增量备份。",
+      "description": "三维模型与共享素材的周日增量备份；文件没有副本，退役会被拒绝。",
       "tar_file": "tape-b.tar",
       "tar_sha256": "15de6fdb545479cd497f5ce0d449275683748d134a3bf3bb57fdf36bf319eca9",
       "tar_size": 194560,
@@ -67,10 +67,10 @@
     {
       "volume_id": "tape-c",
       "label": "C 卷 · 报告与照片备份",
-      "description": "月度报告与现场照片的归档卷。",
+      "description": "月度报告与现场照片的归档卷，另存一份术语表副本。",
       "tar_file": "tape-c.tar",
-      "tar_sha256": "2eaaa4ad6dd350c1f1dba4706d7cbf86b5a9b500f44249e4542e8c092e79b7a4",
-      "tar_size": 174080,
+      "tar_sha256": "a83e23ce49c451277c1d4c9816b00a659b7761abf08d7dcc97a579a32b08b74f",
+      "tar_size": 184320,
       "files": [
         {
           "name": "atlas/report.pdf",
@@ -85,6 +85,37 @@
           "offset": 121344,
           "sha256": "55ebaefface1329ac3aee1c3a263f725ce14392fcad08fc05d9a66e9211b22a8",
           "note": "现场照片"
+        },
+        {
+          "name": "shared/glossary.txt",
+          "size": 5120,
+          "offset": 169984,
+          "sha256": "50d1b27397854ef5de2f372d4287d666b6632964c2c25f062ca62535cc91e0fb",
+          "note": "术语表副本（与 A 卷一致）"
+        }
+      ]
+    },
+    {
+      "volume_id": "tape-d",
+      "label": "D 卷 · 设计冗余副本",
+      "description": "设计文件的冗余副本卷，内容与 A 卷对应文件逐字节一致。",
+      "tar_file": "tape-d.tar",
+      "tar_sha256": "a90e38a0fb876ff6c5beada05c3fd988802d3c58c6caadecb93985526edbf1db",
+      "tar_size": 194560,
+      "files": [
+        {
+          "name": "atlas/design.md",
+          "size": 3600,
+          "offset": 512,
+          "sha256": "9c7604078383ca6d8082941511218e7ee5901bc61ec1077dc587588c1dc46c71",
+          "note": "副本（与 A 卷一致）"
+        },
+        {
+          "name": "atlas/drawing.dxf",
+          "size": 180000,
+          "offset": 5120,
+          "sha256": "359e8ccd116c9126e91305af3a8b3eb40415318e99a9cec049d2751690496a10",
+          "note": "副本（与 A 卷一致）"
         }
       ]
     }

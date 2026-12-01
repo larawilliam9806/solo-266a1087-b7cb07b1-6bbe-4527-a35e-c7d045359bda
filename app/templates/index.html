@@ -32,6 +32,9 @@
               <h3>{{ volume.label }}</h3>
               <span class="volume-meta">{{ volume.files|length }} 个文件 · {{ '%.1f'|format(volume.tar_size / 1024) }} KiB TAR</span>
               <p class="volume-desc">{{ volume.description }}</p>
+              <button type="button" class="retire-btn" data-volume-id="{{ volume.id }}"
+                      data-volume-label="{{ volume.label }}"
+                      title="申请退役该卷：卷内每个文件都需在其他在用卷上有同路径、同 SHA-256 的合格副本">申请退役</button>
             </header>
             <ul class="file-list">
               {% for file in volume.files %}
@@ -76,6 +79,18 @@
           <p id="selection-error" class="error" role="alert"></p>
         </aside>
       </div>
+    </section>
+
+    <section class="panel" id="decommission-panel">
+      <div class="panel-head">
+        <h2>磁带退役</h2>
+        <div class="hint">腾出库位：卷内每个文件都需在其他在用卷上有同路径、同 SHA-256 的合格副本（逐字节读取核验，副本可分散在多卷），核验通过才会从目录移除该卷。</div>
+      </div>
+      <div id="decommission-jobs" class="decommission-jobs"></div>
+      <p id="decommission-empty" class="empty">暂无退役任务。点击卷卡片上的“申请退役”开始；核验在后台进行，不影响选文件和生成方案。</p>
+      {% if decommissioned_ids %}
+      <p class="hint">已退役：{% for vid in decommissioned_ids %}<span class="mono">{{ vid }}</span>{{ "、" if not loop.last }}{% endfor %}（对应 TAR 可移出库位，重启后其余在用卷仍可恢复）</p>
+      {% endif %}
     </section>
 
     <section class="panel hidden" id="plan-panel">

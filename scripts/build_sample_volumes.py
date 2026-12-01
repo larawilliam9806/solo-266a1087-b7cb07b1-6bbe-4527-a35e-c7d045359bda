@@ -1,10 +1,21 @@
 #!/usr/bin/env python3
-"""Build the three deterministic local TAR "tape" volumes used by the demo.
+"""Build the deterministic local TAR "tape" volumes used by the demo.
 
 The generated files are byte-for-byte reproducible: fixed member metadata,
 fixed mtimes and deterministic payloads.  A manifest is written next to the
 tapes so the web UI can show friendly labels / notes.  The application never
 trusts the manifest for integrity checks - it re-scans and re-hashes every TAR.
+
+The payload of a member depends only on its (name, size), so members with the
+same name and size on different volumes are byte-identical copies.  The sample
+set is shaped to demonstrate volume decommissioning:
+
+* tape-a: every file also exists on tape-c / tape-d  -> decommission succeeds
+  (the qualified copies are spread across two other volumes),
+* tape-b: no copies anywhere                         -> decommission is refused,
+* tape-c: only one of three files has a copy         -> decommission is refused,
+* tape-d: copies of tape-a files                     -> decommissionable, but
+  not together with tape-a (the last qualified copy must survive).
 """
 
 from __future__ import annotations
@@ -22,7 +33,7 @@ SAMPLE_VOLUMES = [
     {
         "volume_id": "tape-a",
         "label": "A 卷 · ATLAS 设计备份",
-        "description": "项目设计与图档的周六全量备份。",
+        "description": "项目设计与图档的周六全量备份；三个文件在 C/D 卷都有合格副本，可申请退役。",
         "files": [
             {
                 "name": "atlas/design.md",
@@ -44,7 +55,7 @@ SAMPLE_VOLUMES = [
     {
         "volume_id": "tape-b",
         "label": "B 卷 · ATLAS 模型备份",
-        "description": "三维模型与共享素材的周日增量备份。",
+        "description": "三维模型与共享素材的周日增量备份；文件没有副本，退役会被拒绝。",
         "files": [
             {
                 "name": "atlas/model.step",
@@ -66,7 +77,7 @@ SAMPLE_VOLUMES = [
     {
         "volume_id": "tape-c",
         "label": "C 卷 · 报告与照片备份",
-        "description": "月度报告与现场照片的归档卷。",
+        "description": "月度报告与现场照片的归档卷，另存一份术语表副本。",
         "files": [
             {
                 "name": "atlas/report.pdf",
@@ -77,6 +88,28 @@ SAMPLE_VOLUMES = [
                 "name": "shared/photo.jpg",
                 "size": 48_000,
                 "note": "现场照片",
+            },
+            {
+                "name": "shared/glossary.txt",
+                "size": 5_120,
+                "note": "术语表副本（与 A 卷一致）",
+            },
+        ],
+    },
+    {
+        "volume_id": "tape-d",
+        "label": "D 卷 · 设计冗余副本",
+        "description": "设计文件的冗余副本卷，内容与 A 卷对应文件逐字节一致。",
+        "files": [
+            {
+                "name": "atlas/design.md",
+                "size": 3_600,
+                "note": "副本（与 A 卷一致）",
+            },
+            {
+                "name": "atlas/drawing.dxf",
+                "size": 180_000,
+                "note": "副本（与 A 卷一致）",
             },
         ],
     },
@@ -119,6 +152,11 @@ def _tar_info(name: str, size: int) -> tarfile.TarInfo:
 def build_volumes(dest: Path, volumes=SAMPLE_VOLUMES, *, quiet: bool = False) -> dict:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
+    # Rebuilding the sample library resets it to "all volumes in use": drop
+    # any decommission state left over from a previous demo run.
+    stale_state = dest / "decommissioned.json"
+    if stale_state.exists():
+        stale_state.unlink()
     manifest = {
         "generated_by": "scripts/build_sample_volumes.py",
         "format": 1,

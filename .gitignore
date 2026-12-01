@@ -4,3 +4,6 @@ __pycache__/
 .venv/
 runtime/
 .DS_Store
+# Runtime decommission state (persisted by the app; regenerated per demo).
+volumes/decommissioned.json
+volumes/decommissioned.json.tmp-*

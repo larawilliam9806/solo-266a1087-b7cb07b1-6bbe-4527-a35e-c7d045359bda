@@ -329,4 +329,69 @@ button.ghost { background: transparent; }
 
 .kv { font-family: var(--mono); font-size: 12px; color: var(--muted); }
 
+/* decommission */
+.retire-btn {
+  margin-top: 4px;
+  font-size: 12px;
+  padding: 4px 10px;
+  background: transparent;
+  border-color: #6b4a2f;
+  color: var(--warn);
+}
+.retire-btn:hover:not(:disabled) { border-color: var(--warn); }
+
+.decommission-jobs { display: grid; gap: 12px; }
+
+.retire-job {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-2);
+  padding: 12px 14px;
+}
+
+.retire-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.retire-title { font-size: 13.5px; font-weight: 600; }
+.retire-title .kv { font-weight: 400; margin-left: 6px; }
+
+.stat-badge {
+  font-size: 11.5px;
+  font-family: var(--mono);
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+.stat-badge.warn { color: var(--warn); border-color: #6b4a2f; }
+.stat-badge.good { color: var(--ok); border-color: #2f6b4b; }
+.stat-badge.bad { color: var(--bad); border-color: #6b2f2f; }
+
+.retire-progress { color: var(--muted); font-size: 12.5px; margin: 4px 0; }
+
+.retire-message { font-size: 13px; margin: 6px 0; }
+.retire-message.bad { color: var(--bad); }
+.retire-message.good { color: var(--ok); }
+
+.retire-files { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.retire-files > li {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #121920;
+  padding: 7px 10px;
+  font-size: 12.5px;
+}
+.retire-files > li.ok { border-color: #2f6b4b; }
+.retire-files > li.bad { border-color: #6b2f2f; }
+.retire-files > li.ok .retire-file-head { color: var(--ok); }
+.retire-files > li.bad .retire-file-head { color: var(--bad); }
+.retire-file-head .mono { font-family: var(--mono); color: var(--ink); margin: 0 4px; }
+
+.retire-copies { list-style: none; margin: 5px 0 0; padding: 0 0 0 18px; display: grid; gap: 3px; font-size: 12px; }
+.retire-copies .mono { font-family: var(--mono); }
+
 footer { color: var(--muted); font-size: 12px; text-align: center; padding: 0 20px 28px; }

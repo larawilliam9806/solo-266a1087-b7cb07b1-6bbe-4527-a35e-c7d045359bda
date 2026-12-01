@@ -26,6 +26,11 @@ def plan_items(catalog, ids):
     ]
 
 
+def eight_ids(catalog):
+    """Eight files (the plan maximum) spanning all four sample volumes."""
+    return [item.file_id for volume in catalog.volumes for item in volume.files[:2]]
+
+
 def run(catalog, ids, staging_limit, max_mounts=8, **kwargs):
     items = plan_items(catalog, ids)
     result = solve(items, staging_limit)
@@ -42,7 +47,7 @@ def run(catalog, ids, staging_limit, max_mounts=8, **kwargs):
 
 
 def test_happy_path_delivers_bytes_in_order(catalog):
-    ids = catalog.ordered_file_ids()
+    ids = eight_ids(catalog)
     record = run(catalog, ids, staging_limit=262_144)
     assert record.status == "delivered"
     assert [item.index for item in record.delivered.values()] == list(range(len(ids)))
@@ -55,7 +60,7 @@ def test_happy_path_delivers_bytes_in_order(catalog):
 
 
 def test_reads_never_move_backwards_on_a_volume(catalog):
-    ids = catalog.ordered_file_ids()
+    ids = eight_ids(catalog)
     record = run(catalog, ids, staging_limit=262_144)
     position = 0
     mounted = None
@@ -170,4 +175,23 @@ def test_fault_position_outside_file_rejected(catalog):
             staging_limit=10_000,
             fault_file_id=ids[0],
             fault_after_bytes=99_999,
+        )
+
+
+def test_executor_refuses_to_mount_decommissioned_volume(catalog):
+    # A plan written before a volume left the catalog must not mount it.
+    item = catalog.files_by_id["tape-a:atlas/design.md"]
+    plan = {
+        "mounts": 1,
+        "peak_staging": item.size,
+        "files": [{"index": 0, "id": item.file_id}],
+        "steps": [{"type": "mount", "volume_id": "tape-gone"}],
+    }
+    with pytest.raises(ExecutionError, match="未知卷"):
+        execute_plan(
+            catalog=catalog,
+            plan=plan,
+            selected=[item],
+            staging_limit=10_000,
+            max_mounts=4,
         )
